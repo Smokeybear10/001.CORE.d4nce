@@ -84,6 +84,7 @@ export class MusicEngine {
   private activeSources: { A: AudioBufferSourceNode | null; B: AudioBufferSourceNode | null } = { A: null, B: null }
   private deckA: DeckState = createDeckState()
   private deckB: DeckState = createDeckState()
+  private loadRequests = { A: 0, B: 0 }
 
   private masterGain: GainNode | null = null
   private analyser: AnalyserNode | null = null
@@ -356,43 +357,62 @@ export class MusicEngine {
     d.gain.connect(this.filter)
   }
 
-  async loadTrack(deck: "A" | "B", url: string): Promise<void> {
-    if (!this.audioContext) await this.initialize()
-    if (!this.audioContext) throw new Error("Audio context not initialized")
+  async loadTrack(deck: "A" | "B", url: string): Promise<boolean> {
+    const request = ++this.loadRequests[deck]
+    try {
+      if (!this.audioContext) await this.initialize()
+      if (!this.audioContext) throw new Error("Audio context not initialized")
+      const audioContext = this.audioContext
 
-    const d = deck === "A" ? this.deckA : this.deckB
+      const response = await fetch(url)
+      if (!response.ok) throw new Error("Could not load this audio file")
+      const arrayBuffer = await response.arrayBuffer()
+      const buffer = await audioContext.decodeAudioData(arrayBuffer)
+      if (request !== this.loadRequests[deck]) return false
 
-    this.stopDeck(deck)
+      const d = deck === "A" ? this.deckA : this.deckB
+      this.stopDeck(deck)
+      d.buffer = buffer
+      d.pauseTime = 0
+      d.cuePoints = []
+      d.loop = null
+      d.detectedBPM = null
+      d.detectedKey = null
+      d.waveformPeaks = null
+      d.songStructure = null
 
-    const response = await fetch(url)
-    const arrayBuffer = await response.arrayBuffer()
-    d.buffer = await this.audioContext.decodeAudioData(arrayBuffer)
-    d.pauseTime = 0
-    d.cuePoints = []
-    d.loop = null
-
-    // Run analysis in parallel (BPM, key detection, waveform generation)
-    this.analyzeTrack(deck, d.buffer)
+      void this.analyzeTrack(deck, buffer)
+      return true
+    } catch (error) {
+      if (request !== this.loadRequests[deck]) return false
+      throw error
+    }
   }
 
   private async analyzeTrack(deck: "A" | "B", buffer: AudioBuffer): Promise<void> {
     const d = deck === "A" ? this.deckA : this.deckB
 
     // BPM detection
+    let bpm: number | null = null
     try {
       const bpmDetector = new BPMDetector(buffer.sampleRate)
-      d.detectedBPM = await bpmDetector.detectBPM(buffer)
+      bpm = await bpmDetector.detectBPM(buffer)
     } catch {
-      d.detectedBPM = null
+      bpm = null
     }
+    if (d.buffer !== buffer) return
+    d.detectedBPM = bpm
 
     // Key detection
+    let key: KeyResult | null = null
     try {
       const keyDetector = new KeyDetector(buffer.sampleRate)
-      d.detectedKey = await keyDetector.detectKey(buffer)
+      key = await keyDetector.detectKey(buffer)
     } catch {
-      d.detectedKey = null
+      key = null
     }
+    if (d.buffer !== buffer) return
+    d.detectedKey = key
 
     // Waveform generation
     try {
@@ -1267,6 +1287,8 @@ export class MusicEngine {
   }
 
   dispose(): void {
+    this.loadRequests.A++
+    this.loadRequests.B++
     if (this.transitionInterval) {
       clearInterval(this.transitionInterval)
       this.transitionInterval = null

@@ -54,6 +54,7 @@ export function useMusicEngine() {
 
   const engineRef = useRef<MusicEngine | null>(null)
   const initializedRef = useRef(false)
+  const loadRequestsRef = useRef({ A: 0, B: 0 })
   const pendingUpdatesRef = useRef<Partial<MusicObject>[]>([])
   const animationRef = useRef<number | null>(null)
   const transitionUnsubRef = useRef<(() => void) | null>(null)
@@ -150,11 +151,14 @@ export function useMusicEngine() {
 
   const loadTrack = useCallback(
     async (deck: "A" | "B", url: string) => {
-      if (!engineRef.current) return
+      if (!engineRef.current) return false
+      const request = ++loadRequestsRef.current[deck]
 
       if (!isInitialized) await initialize()
+      if (request !== loadRequestsRef.current[deck]) return false
 
-      await engineRef.current.loadTrack(deck, url)
+      if (!await engineRef.current.loadTrack(deck, url)) return false
+      if (request !== loadRequestsRef.current[deck]) return false
       contextBufferRef.current.addEvent("track_loaded", `Deck ${deck}: ${url.split("/").pop() ?? url}`)
 
       if (deck === "A") {
@@ -174,6 +178,8 @@ export function useMusicEngine() {
       setCues([])
       setLoop(null)
       setStructure(null)
+      setKey(null)
+      setWaveform(null)
 
       let attempts = 0
       const interval = setInterval(() => {
@@ -192,6 +198,7 @@ export function useMusicEngine() {
         }
         attempts++
       }, 250)
+      return true
     },
     [isInitialized, initialize],
   )

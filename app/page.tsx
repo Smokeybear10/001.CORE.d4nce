@@ -105,7 +105,7 @@ export default function DJSystem() {
 
   const handleLoadToDeck = useCallback(
     async (track: Track, deck: "A" | "B") => {
-      await loadTrack(deck, track.url)
+      if (!await loadTrack(deck, track.url)) return
 
       const trackSettings = {
         id: track.id,
@@ -118,12 +118,13 @@ export default function DJSystem() {
         enabled: true,
       }
 
+      const currentTracks = musicEngine?.getMusicObject().tracks ?? musicObject.tracks
       const otherDeck = deck === "A" ? "B" : "A"
-      const hasOtherTrack = musicObject.tracks[otherDeck] !== null
+      const hasOtherTrack = currentTracks[otherDeck] !== null
       const xfade = !hasOtherTrack ? (deck === "A" ? 0 : 1) : undefined
 
       updateMusicObject({
-        tracks: { ...musicObject.tracks, [deck]: trackSettings },
+        tracks: { ...currentTracks, [deck]: trackSettings },
         ...(xfade !== undefined ? { crossfader: xfade } : {}),
       })
       if (xfade !== undefined) setCrossfade(xfade)
