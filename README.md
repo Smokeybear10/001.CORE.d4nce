@@ -1,6 +1,6 @@
 # D4NCE
 
-**Live demo: [d4ncedj.vercel.app](https://d4ncedj.vercel.app/)**
+**Live demo: [dance.thomasou.com](https://dance.thomasou.com/)**
 
 Two decks, a mixer, and a chat box. Load a couple of tracks and mix them yourself, or ask Grok or Claude to handle a transition.
 
