@@ -4,6 +4,7 @@ import { join } from "path"
 import { put } from "@vercel/blob"
 import { addTrack } from "@/lib/music-store"
 import { rateLimit } from "@/lib/rate-limit"
+import type { Track } from "@/lib/types"
 
 export const runtime = "nodejs"
 
@@ -71,16 +72,17 @@ export async function POST(request: Request): Promise<NextResponse> {
       url = `/uploads/${filename}`
     }
 
-    addTrack({
+    const track: Track = {
       id: crypto.randomUUID(),
       title,
       artist: "Unknown Artist",
       url,
       createdAt: new Date(),
       analyzed: false,
-    })
+    }
+    addTrack(track)
 
-    return NextResponse.json({ url })
+    return NextResponse.json({ url, track })
   } catch (error) {
     console.error("Upload error:", error)
     return NextResponse.json({ error: (error as Error).message }, { status: 500 })

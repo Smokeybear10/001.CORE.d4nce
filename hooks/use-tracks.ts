@@ -45,8 +45,9 @@ export function useTracks() {
 
   // Server tracks = samples, user tracks = uploads. Deduplicate by id.
   const serverIds = new Set(serverTracks.map((t) => t.id))
+  const savedTracks = new Map(userTracks.map((track) => [track.id, track]))
   const mergedTracks = [
-    ...serverTracks,
+    ...serverTracks.map((track) => savedTracks.get(track.id) ?? track),
     ...userTracks.filter((t) => !serverIds.has(t.id)),
   ]
 
@@ -70,15 +71,11 @@ export function useTracks() {
         throw new Error(err.error || "Upload failed")
       }
 
-      const { url } = await res.json()
+      const { track } = await res.json()
 
       const newTrack: Track = {
-        id: crypto.randomUUID(),
-        title: file.name.replace(/\.[^/.]+$/, ""),
-        artist: "Unknown Artist",
-        url,
-        createdAt: new Date(),
-        analyzed: false,
+        ...track,
+        createdAt: new Date(track.createdAt),
       }
 
       // Persist to localStorage
