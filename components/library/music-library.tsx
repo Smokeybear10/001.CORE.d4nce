@@ -14,10 +14,10 @@ interface MusicLibraryProps {
 }
 
 export function MusicLibrary({ onLoadToDeck, trackA, trackB }: MusicLibraryProps) {
-  const { tracks, isLoading, uploadTrack, deleteTrack, analyzeTrack } = useTracks()
+  const { tracks, isLoading, isValidating, error, refresh, uploadTrack, deleteTrack, analyzeTrack } = useTracks()
   const [search, setSearch] = useState("")
   const [uploading, setUploading] = useState(false)
-  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [analyzingId, setAnalyzingId] = useState<string | null>(null)
   const [failedIds, setFailedIds] = useState<Set<string>>(new Set())
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -40,17 +40,34 @@ export function MusicLibrary({ onLoadToDeck, trackA, trackB }: MusicLibraryProps
     const files = e.target.files
     if (!files?.length) return
     setUploading(true)
-    setUploadError(null)
+    setActionError(null)
     try {
       for (const file of Array.from(files)) {
         if (file.size > 50 * 1024 * 1024) throw new Error(`"${file.name}" exceeds 50MB`)
         await uploadTrack(file)
       }
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Upload failed")
+      setActionError(err instanceof Error ? err.message : "Upload failed")
     } finally {
       setUploading(false)
       if (fileInputRef.current) fileInputRef.current.value = ""
+    }
+  }
+
+  const handleDelete = async (track: Track) => {
+    setActionError(null)
+    try {
+      await deleteTrack(track.id, track.url)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Delete failed")
+    }
+  }
+
+  const handleRefresh = async () => {
+    try {
+      await refresh()
+    } catch {
+      // SWR keeps the error visible for another retry.
     }
   }
 
@@ -98,22 +115,30 @@ export function MusicLibrary({ onLoadToDeck, trackA, trackB }: MusicLibraryProps
           {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
           {uploading ? "Uploading…" : "Upload audio"}
         </button>
-        {uploadError && <p role="alert" className="text-[11px] leading-relaxed text-red-300/90">{uploadError}</p>}
+        {actionError && <p role="alert" className="text-[11px] leading-relaxed text-red-300/90">{actionError}</p>}
+        {error && (
+          <div role="alert" className="flex items-start justify-between gap-3 text-[11px] leading-relaxed text-red-300/90">
+            <p>Couldn't load the music library. Saved uploads are still available.</p>
+            <button onClick={handleRefresh} disabled={isValidating} className="shrink-0 underline underline-offset-2 disabled:opacity-40">
+              Retry
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Track list */}
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto relative" onScroll={checkScroll}>
         <div className="px-2 pb-2 space-y-0.5">
-          {isLoading ? (
+          {isLoading && filtered.length === 0 ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 aria-label="Loading tracks" className="h-4 w-4 animate-spin text-violet-200/70" />
             </div>
-          ) : filtered.length === 0 ? (
+          ) : filtered.length === 0 ? (error ? null : (
             <div className="flex flex-col items-center justify-center py-8 gap-1.5">
               <Music className="h-5 w-5 text-violet-200/50" />
               <p className="text-[12px] text-violet-200/75">{search ? "No matching tracks" : "Upload audio to get started"}</p>
             </div>
-          ) : (
+          )) : (
             filtered.map((track) => {
               const onA = trackA?.id === track.id
               const onB = trackB?.id === track.id
@@ -173,7 +198,7 @@ export function MusicLibrary({ onLoadToDeck, trackA, trackB }: MusicLibraryProps
                         {analyzingId === track.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
                       </button>
                       <button
-                        onClick={() => deleteTrack(track.id, track.url)}
+                        onClick={() => handleDelete(track)}
                         aria-label={`Delete ${track.title}`}
                         title="Delete track"
                         className="w-8 h-7 rounded flex items-center justify-center text-violet-200/55 hover:text-red-300 hover:bg-red-400/10 transition-colors max-sm:w-11"

@@ -1,10 +1,10 @@
 "use client"
 
 import useSWR from "swr"
-import { useEffect, useCallback } from "react"
 import type { Track } from "@/lib/types"
 
 const STORAGE_KEY = "d4nce_user_tracks"
+const EXCLUDED_SAMPLES_KEY = "d4nce_excluded_samples"
 
 function loadUserTracks(): Track[] {
   try {
@@ -21,7 +21,7 @@ function saveUserTracks(tracks: Track[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(tracks))
   } catch {
-    // storage full or unavailable
+    throw new Error("This browser couldn't save your library. Free storage space or allow browser storage, then try again.")
   }
 }
 
@@ -31,10 +31,23 @@ const sampleIds = new Set([
   "sample-9", "sample-10",
 ])
 
-const fetcher = (url: string) => fetch(url).then((res) => res.json())
+function loadExcludedSamples(): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(EXCLUDED_SAMPLES_KEY) ?? "[]")
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string" && sampleIds.has(id)) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+const fetcher = async (url: string) => {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error("Couldn't load the music library. Try again.")
+  return response.json()
+}
 
 export function useTracks() {
-  const { data, error, isLoading, mutate } = useSWR<{ tracks: Track[] }>("/api/tracks", fetcher, {
+  const { data, error, isLoading, isValidating, mutate } = useSWR<{ tracks: Track[] }>("/api/tracks", fetcher, {
     refreshInterval: 0,
     revalidateOnFocus: false,
   })
@@ -42,6 +55,7 @@ export function useTracks() {
   // Merge server sample tracks with localStorage user tracks
   const serverTracks = data?.tracks || []
   const userTracks = typeof window !== "undefined" ? loadUserTracks() : []
+  const excludedSamples = typeof window !== "undefined" ? loadExcludedSamples() : new Set<string>()
 
   // Server tracks = samples, user tracks = uploads. Deduplicate by id.
   const serverIds = new Set(serverTracks.map((t) => t.id))
@@ -49,7 +63,7 @@ export function useTracks() {
   const mergedTracks = [
     ...serverTracks.map((track) => savedTracks.get(track.id) ?? track),
     ...userTracks.filter((t) => !serverIds.has(t.id)),
-  ]
+  ].filter((track) => !excludedSamples.has(track.id))
 
   const uploadTrack = async (file: File) => {
     try {
@@ -80,7 +94,12 @@ export function useTracks() {
 
       // Persist to localStorage
       const current = loadUserTracks()
-      saveUserTracks([...current, newTrack])
+      let saveFailed = false
+      try {
+        saveUserTracks([...current, newTrack])
+      } catch {
+        saveFailed = true
+      }
 
       // Optimistic update — add the track to the local SWR cache immediately
       await mutate(
@@ -90,6 +109,10 @@ export function useTracks() {
         { revalidate: false },
       )
 
+      if (saveFailed) {
+        throw new Error("Audio uploaded and ready to play, but this browser couldn't save it for later. Free storage space or allow browser storage, then upload it again to keep it.")
+      }
+
       return newTrack
     } catch (err) {
       console.error("[v0] Upload error:", err)
@@ -98,18 +121,24 @@ export function useTracks() {
   }
 
   const deleteTrack = async (id: string, url: string) => {
-    const response = await fetch("/api/tracks", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, url }),
-    })
+    if (sampleIds.has(id)) {
+      const excluded = loadExcludedSamples()
+      excluded.add(id)
+      try {
+        localStorage.setItem(EXCLUDED_SAMPLES_KEY, JSON.stringify([...excluded]))
+      } catch {
+        throw new Error("This browser couldn't save the removal. Free storage space or allow browser storage, then try again.")
+      }
+    } else {
+      const response = await fetch("/api/tracks", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, url }),
+      })
 
-    if (!response.ok) {
-      throw new Error("Delete failed")
-    }
-
-    // Remove from localStorage if it's a user track
-    if (!sampleIds.has(id)) {
+      if (!response.ok) {
+        throw new Error("Delete failed")
+      }
       const current = loadUserTracks()
       saveUserTracks(current.filter((t) => t.id !== id))
     }
@@ -202,6 +231,7 @@ export function useTracks() {
   return {
     tracks: mergedTracks,
     isLoading,
+    isValidating,
     error,
     uploadTrack,
     deleteTrack,
